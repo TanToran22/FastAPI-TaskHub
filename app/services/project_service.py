@@ -1,3 +1,4 @@
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import messages
@@ -10,6 +11,7 @@ from app.core.permissions import (
     get_project_access,
     get_workspace_access,
 )
+from app.core.redis import invalidate_project_task_cache
 from app.models.enums import ProjectStatus
 from app.models.models import Project, User
 from app.repositories.project_repository import ProjectRepository
@@ -18,8 +20,9 @@ from app.schemas.project import ProjectCreate, ProjectResponse, ProjectUpdate
 
 
 class ProjectService:
-    def __init__(self, project_repo: ProjectRepository) -> None:
+    def __init__(self, project_repo: ProjectRepository, redis: Redis) -> None:
         self.project_repo = project_repo
+        self.redis = redis
 
     async def create_project(
         self,
@@ -114,11 +117,13 @@ class ProjectService:
         )
         if project.status == ProjectStatus.ARCHIVED:
             raise ConflictException(messages.MSG_PROJECT_ALREADY_ARCHIVED)
-        return await self.project_repo.update(
+        updated = await self.project_repo.update(
             db,
             db_obj=project,
             obj_in={"status": ProjectStatus.ARCHIVED},
         )
+        await invalidate_project_task_cache(self.redis, project.id)
+        return updated
 
     async def unarchive_project(
         self,
@@ -134,11 +139,13 @@ class ProjectService:
         )
         if project.status == ProjectStatus.ACTIVE:
             raise ConflictException(messages.MSG_PROJECT_NOT_ARCHIVED)
-        return await self.project_repo.update(
+        updated = await self.project_repo.update(
             db,
             db_obj=project,
             obj_in={"status": ProjectStatus.ACTIVE},
         )
+        await invalidate_project_task_cache(self.redis, project.id)
+        return updated
 
     async def delete_project(
         self,
@@ -153,3 +160,4 @@ class ProjectService:
             allowed_roles=WORKSPACE_OWNER_ROLES,
         )
         await self.project_repo.delete(db, id=project.id)
+        await invalidate_project_task_cache(self.redis, project.id)

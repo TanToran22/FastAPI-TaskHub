@@ -9,6 +9,7 @@ from app.api.v1.api_router import api_router
 from app.core.config import settings
 from app.core.database import engine
 from app.core.exceptions import AppException
+from app.core.redis import close_redis, init_redis
 
 logging.basicConfig(
     level=logging.INFO,
@@ -20,8 +21,10 @@ logger = logging.getLogger("taskhub")
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("Starting up TaskHub Application...")
+    init_redis()
     yield
     logger.info("Shutting down TaskHub Application...")
+    await close_redis()
     await engine.dispose()
 
 

@@ -1,16 +1,21 @@
+from datetime import UTC, datetime
+
 from fastapi.concurrency import run_in_threadpool
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import messages, security
 from app.core.exceptions import BadRequestException
+from app.core.redis import set_password_changed_at
 from app.models.models import User
 from app.repositories.user_repository import UserRepository
 from app.schemas.user import PasswordChange, UserUpdate
 
 
 class UserService:
-    def __init__(self, user_repository: UserRepository) -> None:
+    def __init__(self, user_repository: UserRepository, redis: Redis) -> None:
         self.user_repository = user_repository
+        self.redis = redis
 
     async def update_profile(
         self,
@@ -41,4 +46,9 @@ class UserService:
         )
         await self.user_repository.update_password(
             db, db_obj=current_user, hashed_password=new_hashed
+        )
+        await set_password_changed_at(
+            self.redis,
+            user_id=current_user.id,
+            timestamp=datetime.now(UTC).timestamp(),
         )

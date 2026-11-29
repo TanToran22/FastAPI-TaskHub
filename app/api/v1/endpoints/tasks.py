@@ -1,4 +1,4 @@
-from fastapi import APIRouter, status
+from fastapi import APIRouter, BackgroundTasks, status
 
 from app.api.v1.params import (
     AssigneeIdFilterQuery,
@@ -6,6 +6,7 @@ from app.api.v1.params import (
     ProjectIdPath,
     TaskIdPath,
     TaskPriorityFilterQuery,
+    TaskSearchQuery,
     TaskStatusFilterQuery,
 )
 from app.core.dependencies import (
@@ -36,12 +37,17 @@ router = APIRouter()
 async def create_project_task(
     project_id: ProjectIdPath,
     payload: TaskCreate,
+    background_tasks: BackgroundTasks,
     db: DbSession,
     current_user: CurrentActiveUserDep,
     service: TaskServiceDep,
 ) -> TaskResponse:
     task = await service.create_task(
-        db, project_id=project_id, current_user=current_user, payload=payload
+        db,
+        project_id=project_id,
+        current_user=current_user,
+        payload=payload,
+        background_tasks=background_tasks,
     )
     return TaskResponse.model_validate(task)
 
@@ -49,7 +55,7 @@ async def create_project_task(
 @project_tasks_router.get(
     "",
     response_model=PaginatedResponse[TaskResponse],
-    summary="List tasks in a project with filtering and pagination",
+    summary="List tasks in a project with filtering, search, and pagination",
     responses={
         404: {"description": "Project not found"},
     },
@@ -63,6 +69,7 @@ async def list_project_tasks(
     status_filter: TaskStatusFilterQuery = None,
     priority_filter: TaskPriorityFilterQuery = None,
     assignee_id: AssigneeIdFilterQuery = None,
+    q: TaskSearchQuery = None,
 ) -> PaginatedResponse[TaskResponse]:
     return await service.list_tasks(
         db,
@@ -72,6 +79,7 @@ async def list_project_tasks(
         statuses=status_filter,
         priorities=priority_filter,
         assignee_id=assignee_id,
+        search=q,
     )
 
 
@@ -107,12 +115,17 @@ async def get_task(
 async def patch_task(
     task_id: TaskIdPath,
     payload: TaskUpdate,
+    background_tasks: BackgroundTasks,
     db: DbSession,
     current_user: CurrentActiveUserDep,
     service: TaskServiceDep,
 ) -> TaskResponse:
     task = await service.patch_task(
-        db, task_id=task_id, current_user=current_user, payload=payload
+        db,
+        task_id=task_id,
+        current_user=current_user,
+        payload=payload,
+        background_tasks=background_tasks,
     )
     return TaskResponse.model_validate(task)
 
