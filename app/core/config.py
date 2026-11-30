@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = constants.REFRESH_TOKEN_EXPIRE_DAYS
 
     REDIS_URL: str = "redis://localhost:6379/0"
+    LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = (
+        constants.DEFAULT_LOG_LEVEL
+    )
 
 
 settings = Settings()

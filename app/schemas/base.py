@@ -1,6 +1,6 @@
 from typing import Generic, TypeVar
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 T = TypeVar("T")
 
@@ -17,6 +17,10 @@ class NoStripBaseSchema(BaseModel):
         str_strip_whitespace=False,
         from_attributes=True,
     )
+
+
+class ErrorResponse(CoreBaseSchema):
+    detail: str = Field(..., description="Human-readable error description")
 
 
 class PaginatedResponse(BaseModel, Generic[T]):

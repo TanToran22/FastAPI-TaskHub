@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Response, status
 from pydantic import BaseModel
 from sqlalchemy import text
 
@@ -20,8 +20,18 @@ class HealthResponse(BaseModel):
     "/health",
     response_model=HealthResponse,
     summary="Health check endpoint",
+    responses={
+        503: {
+            "model": HealthResponse,
+            "description": "One or more backing services are unavailable",
+        },
+    },
 )
-async def health_check(db: DbSession, redis: RedisDep) -> HealthResponse:
+async def health_check(
+    response: Response,
+    db: DbSession,
+    redis: RedisDep,
+) -> HealthResponse:
     db_status = "connected"
     try:
         await db.execute(text("SELECT 1"))
@@ -34,8 +44,12 @@ async def health_check(db: DbSession, redis: RedisDep) -> HealthResponse:
     except Exception as exc:
         redis_status = f"disconnected: {exc}"
 
+    is_healthy = db_status == "connected" and redis_status == "connected"
+    if not is_healthy:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+
     return HealthResponse(
-        status="ok",
+        status="ok" if is_healthy else "degraded",
         app_name=settings.PROJECT_NAME,
         environment=settings.ENVIRONMENT,
         database=db_status,

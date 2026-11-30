@@ -1,4 +1,3 @@
-import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -9,13 +8,17 @@ from app.api.v1.api_router import api_router
 from app.core.config import settings
 from app.core.database import engine
 from app.core.exceptions import AppException
+from app.core.logger import configure_logging
+from app.core.middleware import RequestLoggingMiddleware
+from app.core.openapi import (
+    API_DESCRIPTION,
+    COMMON_ERROR_RESPONSES,
+    OPENAPI_TAGS,
+    configure_openapi,
+)
 from app.core.redis import close_redis, init_redis
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
-logger = logging.getLogger("taskhub")
+logger = configure_logging(settings.LOG_LEVEL)
 
 
 @asynccontextmanager
@@ -29,12 +32,19 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 def create_application() -> FastAPI:
+    docs_enabled = settings.ENVIRONMENT != "production"
     application = FastAPI(
         title=settings.PROJECT_NAME,
         version=settings.VERSION,
-        openapi_url=f"{settings.API_V1_STR}/openapi.json",
+        description=API_DESCRIPTION,
+        openapi_tags=OPENAPI_TAGS,
+        openapi_url=f"{settings.API_V1_STR}/openapi.json" if docs_enabled else None,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
         lifespan=lifespan,
     )
+
+    application.add_middleware(RequestLoggingMiddleware)
 
     @application.exception_handler(AppException)
     async def app_exception_handler(
@@ -55,7 +65,12 @@ def create_application() -> FastAPI:
             headers=headers,
         )
 
-    application.include_router(api_router, prefix=settings.API_V1_STR)
+    application.include_router(
+        api_router,
+        prefix=settings.API_V1_STR,
+        responses=COMMON_ERROR_RESPONSES,
+    )
+    configure_openapi(application)
     return application
 
 
