@@ -44,10 +44,28 @@ class InMemoryAsyncRedis:
         entry = self._store.get(key)
         return entry[0] if entry is not None else None
 
-    async def set(self, key: str, value: str, ex: int | None = None) -> bool:
+    async def set(
+        self,
+        key: str,
+        value: str,
+        ex: int | None = None,
+        nx: bool = False,
+    ) -> bool | None:
+        self._purge_if_expired(key)
+        if nx and key in self._store:
+            return None
         expires_at = time.monotonic() + ex if ex is not None else None
         self._store[key] = (str(value), expires_at)
         return True
+
+    async def incr(self, key: str) -> int:
+        self._purge_if_expired(key)
+        entry = self._store.get(key)
+        current = int(entry[0]) if entry is not None else 0
+        expires_at = entry[1] if entry is not None else None
+        new_value = current + 1
+        self._store[key] = (str(new_value), expires_at)
+        return new_value
 
     async def exists(self, key: str) -> int:
         self._purge_if_expired(key)

@@ -111,3 +111,14 @@ def get_remaining_ttl_seconds(payload: dict[str, Any]) -> int:
         return 0
     remaining = float(exp) - datetime.now(UTC).timestamp()
     return max(0, math.ceil(remaining))
+
+
+def is_token_issued_before(iat: float, changed_at: datetime | None) -> bool:
+    if changed_at is None:
+        return False
+    aware = (
+        changed_at.replace(tzinfo=UTC)
+        if changed_at.tzinfo is None
+        else changed_at.astimezone(UTC)
+    )
+    return iat < aware.timestamp()

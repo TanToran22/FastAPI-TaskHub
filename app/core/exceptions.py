@@ -41,3 +41,7 @@ class ConflictException(AppException):
 
 class UnprocessableEntityException(AppException):
     status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+
+
+class ServiceUnavailableException(AppException):
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE

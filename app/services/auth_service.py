@@ -13,8 +13,7 @@ from app.core.exceptions import (
 )
 from app.core.redis import (
     blacklist_token,
-    get_password_changed_at,
-    is_token_blacklisted,
+    claim_token_jti,
 )
 from app.models.enums import UserRole
 from app.models.models import User
@@ -107,13 +106,6 @@ class AuthService:
             token_data, messages.MSG_INVALID_REFRESH_TOKEN
         )
 
-        if await is_token_blacklisted(self.redis, jti=jti):
-            raise UnauthorizedException(messages.MSG_TOKEN_REVOKED)
-
-        password_changed_at = await get_password_changed_at(self.redis, user_id=user_id)
-        if password_changed_at is not None and iat < password_changed_at:
-            raise UnauthorizedException(messages.MSG_TOKEN_REVOKED)
-
         user = await self.user_repository.get_by_id(db, id=user_id)
         if not user:
             raise UnauthorizedException(messages.MSG_INVALID_REFRESH_TOKEN)
@@ -121,8 +113,12 @@ class AuthService:
         if not user.is_active:
             raise ForbiddenException(messages.MSG_INACTIVE_USER)
 
+        if security.is_token_issued_before(iat, user.password_changed_at):
+            raise UnauthorizedException(messages.MSG_TOKEN_REVOKED)
+
         ttl_seconds = security.get_remaining_ttl_seconds(token_data)
-        await blacklist_token(self.redis, jti=jti, ttl_seconds=ttl_seconds)
+        if not await claim_token_jti(self.redis, jti=jti, ttl_seconds=ttl_seconds):
+            raise UnauthorizedException(messages.MSG_TOKEN_REVOKED)
 
         access_token = security.create_access_token(subject=user.id)
         refresh_token = security.create_refresh_token(subject=user.id)

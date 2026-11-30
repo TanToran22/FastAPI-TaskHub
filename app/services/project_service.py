@@ -122,6 +122,7 @@ class ProjectService:
             db_obj=project,
             obj_in={"status": ProjectStatus.ARCHIVED},
         )
+        await db.commit()
         await invalidate_project_task_cache(self.redis, project.id)
         return updated
 
@@ -144,6 +145,7 @@ class ProjectService:
             db_obj=project,
             obj_in={"status": ProjectStatus.ACTIVE},
         )
+        await db.commit()
         await invalidate_project_task_cache(self.redis, project.id)
         return updated
 
@@ -160,4 +162,5 @@ class ProjectService:
             allowed_roles=WORKSPACE_OWNER_ROLES,
         )
         await self.project_repo.delete(db, id=project.id)
+        await db.commit()
         await invalidate_project_task_cache(self.redis, project.id)

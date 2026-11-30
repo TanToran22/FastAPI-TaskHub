@@ -9,7 +9,6 @@ from app.core import constants, messages, security
 from app.core.database import get_db
 from app.core.exceptions import ForbiddenException, UnauthorizedException
 from app.core.redis import (
-    get_password_changed_at,
     get_redis,
     is_token_blacklisted,
 )
@@ -97,8 +96,8 @@ def get_auth_service(redis: RedisDep) -> AuthService:
     return AuthService(user_repository=get_user_repository(), redis=redis)
 
 
-def get_user_service(redis: RedisDep) -> UserService:
-    return UserService(user_repository=get_user_repository(), redis=redis)
+def get_user_service() -> UserService:
+    return UserService(user_repository=get_user_repository())
 
 
 def get_workspace_service(redis: RedisDep) -> WorkspaceService:
@@ -126,16 +125,24 @@ WorkspaceServiceDep = Annotated[WorkspaceService, Depends(get_workspace_service)
 ProjectServiceDep = Annotated[ProjectService, Depends(get_project_service)]
 
 
-async def get_current_user(
+async def get_access_token(
     credentials: BearerCredentialsDep,
+) -> str:
+    if not credentials or credentials.scheme.lower() != constants.TOKEN_TYPE_BEARER:
+        raise UnauthorizedException(messages.MSG_INVALID_TOKEN)
+    return credentials.credentials
+
+
+AccessTokenDep = Annotated[str, Depends(get_access_token)]
+
+
+async def get_current_user(
+    token: AccessTokenDep,
     db: DbSession,
     redis: RedisDep,
     user_repo: Annotated[UserRepository, Depends(get_user_repository)],
 ) -> User:
-    if not credentials or credentials.scheme.lower() != constants.TOKEN_TYPE_BEARER:
-        raise UnauthorizedException(messages.MSG_INVALID_TOKEN)
-
-    payload = security.decode_token(credentials.credentials)
+    payload = security.decode_token(token)
     if payload.get("type") != constants.TOKEN_TYPE_ACCESS:
         raise UnauthorizedException(messages.MSG_INVALID_TOKEN)
 
@@ -145,13 +152,13 @@ async def get_current_user(
     if await is_token_blacklisted(redis, jti=jti):
         raise UnauthorizedException(messages.MSG_TOKEN_REVOKED)
 
-    password_changed_at = await get_password_changed_at(redis, user_id=user_id)
-    if password_changed_at is not None and iat < password_changed_at:
-        raise UnauthorizedException(messages.MSG_TOKEN_REVOKED)
-
     user = await user_repo.get_by_id(db, id=user_id)
     if not user:
         raise UnauthorizedException(messages.MSG_INVALID_TOKEN)
+
+    if security.is_token_issued_before(iat, user.password_changed_at):
+        raise UnauthorizedException(messages.MSG_TOKEN_REVOKED)
+
     return user
 
 

@@ -1,13 +1,11 @@
 from fastapi import APIRouter, status
 
-from app.core import messages
 from app.core.dependencies import (
+    AccessTokenDep,
     AuthServiceDep,
-    BearerCredentialsDep,
     CurrentActiveUserDep,
     DbSession,
 )
-from app.core.exceptions import UnauthorizedException
 from app.schemas.user import (
     LogoutRequest,
     TokenRefreshRequest,
@@ -64,6 +62,7 @@ async def login(
     responses={
         401: {"description": "Invalid or expired refresh token"},
         403: {"description": "Inactive user account"},
+        503: {"description": "Authentication service temporarily unavailable"},
     },
 )
 async def refresh_token(
@@ -80,18 +79,17 @@ async def refresh_token(
     summary="Revoke current access token (and optional refresh token)",
     responses={
         401: {"description": "Not authenticated or invalid refresh token"},
+        503: {"description": "Authentication service temporarily unavailable"},
     },
 )
 async def logout(
     current_user: CurrentActiveUserDep,
-    credentials: BearerCredentialsDep,
+    access_token: AccessTokenDep,
     service: AuthServiceDep,
     payload: LogoutRequest | None = None,
 ) -> None:
-    if not credentials:
-        raise UnauthorizedException(messages.MSG_INVALID_TOKEN)
     await service.logout(
-        access_token=credentials.credentials,
+        access_token=access_token,
         current_user=current_user,
         payload=payload,
     )

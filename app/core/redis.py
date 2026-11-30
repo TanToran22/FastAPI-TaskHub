@@ -6,8 +6,9 @@ from collections.abc import Iterable
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from app.core import constants
+from app.core import constants, messages
 from app.core.config import settings
+from app.core.exceptions import ServiceUnavailableException
 from app.models.enums import TaskPriority, TaskStatus
 
 logger = logging.getLogger("taskhub")
@@ -39,9 +40,29 @@ def get_redis() -> Redis:
     return init_redis()
 
 
+def _project_version_key(project_id: int) -> str:
+    return f"{constants.REDIS_TASK_VERSION_PREFIX}:{project_id}"
+
+
+async def get_project_cache_version(redis: Redis, project_id: int) -> int | None:
+    try:
+        raw = await redis.get(_project_version_key(project_id))
+        if raw is None:
+            return constants.DEFAULT_CACHE_VERSION
+        return int(raw)
+    except (RedisError, TypeError, ValueError) as exc:
+        logger.warning(
+            "Redis cache version GET failed for project %s: %s",
+            project_id,
+            exc,
+        )
+        return None
+
+
 def build_task_list_cache_key(
     *,
     project_id: int,
+    version: int,
     statuses: list[TaskStatus] | None,
     priorities: list[TaskPriority] | None,
     assignee_id: int | None,
@@ -61,7 +82,7 @@ def build_task_list_cache_key(
     digest = hashlib.sha256(
         json.dumps(key_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
-    return f"{constants.REDIS_TASK_LIST_CACHE_PREFIX}:{project_id}:{digest}"
+    return f"{constants.REDIS_TASK_LIST_CACHE_PREFIX}:{project_id}:v{version}:{digest}"
 
 
 async def get_cached_json(redis: Redis, key: str) -> str | None:
@@ -86,21 +107,11 @@ async def set_cached_json(
 
 
 async def invalidate_project_task_cache(redis: Redis, project_id: int) -> None:
-    pattern = f"{constants.REDIS_TASK_LIST_CACHE_PREFIX}:{project_id}:*"
     try:
-        keys_to_delete: list[str] = []
-        async for key in redis.scan_iter(
-            match=pattern, count=constants.REDIS_SCAN_COUNT
-        ):
-            keys_to_delete.append(str(key))
-            if len(keys_to_delete) >= constants.REDIS_SCAN_COUNT:
-                await redis.delete(*keys_to_delete)
-                keys_to_delete.clear()
-        if keys_to_delete:
-            await redis.delete(*keys_to_delete)
+        await redis.incr(_project_version_key(project_id))
     except RedisError as exc:
         logger.warning(
-            "Redis cache invalidation failed for project %s: %s",
+            "Redis cache version INCR failed for project %s: %s",
             project_id,
             exc,
         )
@@ -117,35 +128,40 @@ def _blacklist_key(jti: str) -> str:
     return f"{constants.REDIS_TOKEN_BLACKLIST_PREFIX}:{jti}"
 
 
-def _password_changed_key(user_id: int) -> str:
-    return f"{constants.REDIS_PASSWORD_CHANGED_PREFIX}:{user_id}"
-
-
 async def blacklist_token(redis: Redis, *, jti: str, ttl_seconds: int) -> None:
     if ttl_seconds <= 0:
         return
-    await redis.set(_blacklist_key(jti), "1", ex=ttl_seconds)
+    try:
+        await redis.set(_blacklist_key(jti), "1", ex=ttl_seconds)
+    except RedisError as exc:
+        logger.error("Redis blacklist SET failed for jti %s: %s", jti, exc)
+        raise ServiceUnavailableException(
+            messages.MSG_AUTH_SERVICE_UNAVAILABLE
+        ) from exc
+
+
+async def claim_token_jti(redis: Redis, *, jti: str, ttl_seconds: int) -> bool:
+    """Atomically mark a token JTI as consumed via SET ... NX.
+
+    Returns True if this call claimed the JTI, False if already consumed/revoked.
+    """
+    if ttl_seconds <= 0:
+        return False
+    try:
+        claimed = await redis.set(_blacklist_key(jti), "1", ex=ttl_seconds, nx=True)
+        return bool(claimed)
+    except RedisError as exc:
+        logger.error("Redis atomic blacklist SET NX failed for jti %s: %s", jti, exc)
+        raise ServiceUnavailableException(
+            messages.MSG_AUTH_SERVICE_UNAVAILABLE
+        ) from exc
 
 
 async def is_token_blacklisted(redis: Redis, *, jti: str) -> bool:
-    return bool(await redis.exists(_blacklist_key(jti)))
-
-
-async def set_password_changed_at(
-    redis: Redis,
-    *,
-    user_id: int,
-    timestamp: float,
-) -> None:
-    ttl_seconds = settings.REFRESH_TOKEN_EXPIRE_DAYS * constants.SECONDS_PER_DAY
-    await redis.set(_password_changed_key(user_id), repr(timestamp), ex=ttl_seconds)
-
-
-async def get_password_changed_at(redis: Redis, *, user_id: int) -> float | None:
-    raw = await redis.get(_password_changed_key(user_id))
-    if raw is None:
-        return None
     try:
-        return float(raw)
-    except (TypeError, ValueError):
-        return None
+        return bool(await redis.exists(_blacklist_key(jti)))
+    except RedisError as exc:
+        logger.error("Redis blacklist EXISTS failed for jti %s: %s", jti, exc)
+        raise ServiceUnavailableException(
+            messages.MSG_AUTH_SERVICE_UNAVAILABLE
+        ) from exc

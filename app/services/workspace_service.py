@@ -159,6 +159,7 @@ class WorkspaceService:
             db, workspace_id=workspace.id
         )
         await self.workspace_repo.delete(db, id=workspace.id)
+        await db.commit()
         await invalidate_projects_task_cache(self.redis, project_ids)
 
     async def list_members(
@@ -256,4 +257,5 @@ class WorkspaceService:
             db, workspace_id=workspace_id, user_id=target_user_id
         )
         await self.member_repo.delete(db, id=member.id)
+        await db.commit()
         await invalidate_projects_task_cache(self.redis, affected_project_ids)

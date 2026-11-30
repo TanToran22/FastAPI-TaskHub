@@ -97,6 +97,7 @@ class LabelService:
             await db.rollback()
             logger.warning("Duplicate label name on update: %s", exc.orig)
             raise ConflictException(messages.MSG_LABEL_ALREADY_EXISTS) from exc
+        await db.commit()
         await invalidate_project_task_cache(self.redis, project.id)
         return updated
 
@@ -115,4 +116,5 @@ class LabelService:
             require_active=True,
         )
         await self.label_repo.delete(db, id=label.id)
+        await db.commit()
         await invalidate_project_task_cache(self.redis, project.id)

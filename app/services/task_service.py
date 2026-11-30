@@ -21,6 +21,7 @@ from app.core.permissions import (
 from app.core.redis import (
     build_task_list_cache_key,
     get_cached_json,
+    get_project_cache_version,
     invalidate_project_task_cache,
     set_cached_json,
 )
@@ -69,19 +70,15 @@ class TaskService:
                 messages.MSG_ASSIGNEE_NOT_WORKSPACE_MEMBER
             )
 
-    async def _enqueue_assignment_email(
-        self,
-        db: AsyncSession,
+    @staticmethod
+    def _enqueue_assignment_email(
         *,
         background_tasks: BackgroundTasks | None,
         task: Task,
-        assignee_id: int | None,
+        assignee: User | None,
         assigned_by: User,
     ) -> None:
-        if background_tasks is None or assignee_id is None:
-            return
-        assignee = await self.user_repo.get_by_id(db, id=assignee_id)
-        if not assignee:
+        if background_tasks is None or assignee is None:
             return
         background_tasks.add_task(
             send_task_assigned_email,
@@ -120,12 +117,16 @@ class TaskService:
         loaded = await self.task_repo.get_by_id_with_labels(db, task_id=task.id)
         result = loaded or task
 
+        assignee: User | None = None
+        if background_tasks is not None and result.assignee_id is not None:
+            assignee = await self.user_repo.get_by_id(db, id=result.assignee_id)
+
+        await db.commit()
         await invalidate_project_task_cache(self.redis, project.id)
-        await self._enqueue_assignment_email(
-            db,
+        self._enqueue_assignment_email(
             background_tasks=background_tasks,
             task=result,
-            assignee_id=result.assignee_id,
+            assignee=assignee,
             assigned_by=current_user,
         )
         return result
@@ -148,18 +149,22 @@ class TaskService:
             current_user=current_user,
             allowed_roles=ALL_WORKSPACE_ROLES,
         )
-        cache_key = build_task_list_cache_key(
-            project_id=project_id,
-            statuses=statuses,
-            priorities=priorities,
-            assignee_id=assignee_id,
-            search=search,
-            skip=pagination.skip,
-            limit=pagination.limit,
-        )
-        cached_raw = await get_cached_json(self.redis, cache_key)
-        if cached_raw is not None:
-            return PaginatedResponse[TaskResponse].model_validate_json(cached_raw)
+        cache_version = await get_project_cache_version(self.redis, project_id)
+        cache_key: str | None = None
+        if cache_version is not None:
+            cache_key = build_task_list_cache_key(
+                project_id=project_id,
+                version=cache_version,
+                statuses=statuses,
+                priorities=priorities,
+                assignee_id=assignee_id,
+                search=search,
+                skip=pagination.skip,
+                limit=pagination.limit,
+            )
+            cached_raw = await get_cached_json(self.redis, cache_key)
+            if cached_raw is not None:
+                return PaginatedResponse[TaskResponse].model_validate_json(cached_raw)
 
         items = await self.task_repo.get_multi_by_project(
             db,
@@ -184,7 +189,8 @@ class TaskService:
             skip=pagination.skip,
             limit=pagination.limit,
         )
-        await set_cached_json(self.redis, cache_key, response.model_dump_json())
+        if cache_key is not None:
+            await set_cached_json(self.redis, cache_key, response.model_dump_json())
         return response
 
     async def get_task(
@@ -232,19 +238,23 @@ class TaskService:
         loaded = await self.task_repo.get_by_id_with_labels(db, task_id=updated.id)
         result = loaded or updated
 
-        await invalidate_project_task_cache(self.redis, project.id)
+        assignee: User | None = None
         if (
-            "assignee_id" in update_data
+            background_tasks is not None
+            and "assignee_id" in update_data
             and result.assignee_id is not None
             and result.assignee_id != previous_assignee_id
         ):
-            await self._enqueue_assignment_email(
-                db,
-                background_tasks=background_tasks,
-                task=result,
-                assignee_id=result.assignee_id,
-                assigned_by=current_user,
-            )
+            assignee = await self.user_repo.get_by_id(db, id=result.assignee_id)
+
+        await db.commit()
+        await invalidate_project_task_cache(self.redis, project.id)
+        self._enqueue_assignment_email(
+            background_tasks=background_tasks,
+            task=result,
+            assignee=assignee,
+            assigned_by=current_user,
+        )
         return result
 
     async def delete_task(
@@ -262,6 +272,7 @@ class TaskService:
             require_active=True,
         )
         await self.task_repo.delete(db, id=task.id)
+        await db.commit()
         await invalidate_project_task_cache(self.redis, project.id)
 
     async def assign_label(
@@ -293,6 +304,7 @@ class TaskService:
             raise ConflictException(messages.MSG_TASK_LABEL_ALREADY_ASSIGNED) from exc
 
         loaded = await self.task_repo.get_by_id_with_labels(db, task_id=task.id)
+        await db.commit()
         await invalidate_project_task_cache(self.redis, project.id)
         return loaded or task
 
@@ -316,4 +328,5 @@ class TaskService:
         )
         if deleted_rows == 0:
             raise NotFoundException(messages.MSG_TASK_LABEL_NOT_ASSIGNED)
+        await db.commit()
         await invalidate_project_task_cache(self.redis, project.id)
