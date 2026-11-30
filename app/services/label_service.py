@@ -1,5 +1,6 @@
 import logging
 
+from redis.asyncio import Redis
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,6 +13,7 @@ from app.core.permissions import (
     get_label_access,
     get_project_access,
 )
+from app.core.redis import invalidate_project_task_cache
 from app.models.models import Label, User
 from app.repositories.label_repository import LabelRepository
 from app.schemas.base import PaginatedResponse
@@ -21,8 +23,9 @@ logger = logging.getLogger("taskhub")
 
 
 class LabelService:
-    def __init__(self, label_repo: LabelRepository) -> None:
+    def __init__(self, label_repo: LabelRepository, redis: Redis) -> None:
         self.label_repo = label_repo
+        self.redis = redis
 
     async def create_label(
         self,
@@ -81,7 +84,7 @@ class LabelService:
         current_user: User,
         payload: LabelUpdate,
     ) -> Label:
-        label, _, _ = await get_label_access(
+        label, project, _ = await get_label_access(
             db,
             label_id=label_id,
             current_user=current_user,
@@ -89,11 +92,14 @@ class LabelService:
             require_active=True,
         )
         try:
-            return await self.label_repo.update(db, db_obj=label, obj_in=payload)
+            updated = await self.label_repo.update(db, db_obj=label, obj_in=payload)
         except IntegrityError as exc:
             await db.rollback()
             logger.warning("Duplicate label name on update: %s", exc.orig)
             raise ConflictException(messages.MSG_LABEL_ALREADY_EXISTS) from exc
+        await db.commit()
+        await invalidate_project_task_cache(self.redis, project.id)
+        return updated
 
     async def delete_label(
         self,
@@ -102,7 +108,7 @@ class LabelService:
         label_id: int,
         current_user: User,
     ) -> None:
-        label, _, _ = await get_label_access(
+        label, project, _ = await get_label_access(
             db,
             label_id=label_id,
             current_user=current_user,
@@ -110,3 +116,5 @@ class LabelService:
             require_active=True,
         )
         await self.label_repo.delete(db, id=label.id)
+        await db.commit()
+        await invalidate_project_task_cache(self.redis, project.id)

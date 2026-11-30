@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,8 +23,10 @@ class UserRepository(BaseRepository[User, UserRegister, UserUpdate]):
         *,
         db_obj: User,
         hashed_password: str,
+        password_changed_at: datetime,
     ) -> User:
         db_obj.hashed_password = hashed_password
+        db_obj.password_changed_at = password_changed_at
         db.add(db_obj)
         await db.flush()
         await db.refresh(db_obj)

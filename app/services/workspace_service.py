@@ -1,5 +1,6 @@
 import logging
 
+from redis.asyncio import Redis
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,8 +16,10 @@ from app.core.permissions import (
     WORKSPACE_OWNER_ROLES,
     get_workspace_access,
 )
+from app.core.redis import invalidate_projects_task_cache
 from app.models.enums import WorkspaceRole
 from app.models.models import User, Workspace, WorkspaceMember
+from app.repositories.project_repository import ProjectRepository
 from app.repositories.task_repository import TaskRepository
 from app.repositories.user_repository import UserRepository
 from app.repositories.workspace_member_repository import WorkspaceMemberRepository
@@ -41,11 +44,15 @@ class WorkspaceService:
         member_repo: WorkspaceMemberRepository,
         user_repo: UserRepository,
         task_repo: TaskRepository,
+        project_repo: ProjectRepository,
+        redis: Redis,
     ) -> None:
         self.workspace_repo = workspace_repo
         self.member_repo = member_repo
         self.user_repo = user_repo
         self.task_repo = task_repo
+        self.project_repo = project_repo
+        self.redis = redis
 
     async def _get_member_for_owner_action(
         self,
@@ -148,7 +155,12 @@ class WorkspaceService:
             current_user=current_user,
             allowed_roles=WORKSPACE_OWNER_ROLES,
         )
+        project_ids = await self.project_repo.get_ids_by_workspace(
+            db, workspace_id=workspace.id
+        )
         await self.workspace_repo.delete(db, id=workspace.id)
+        await db.commit()
+        await invalidate_projects_task_cache(self.redis, project_ids)
 
     async def list_members(
         self,
@@ -241,7 +253,9 @@ class WorkspaceService:
             current_user=current_user,
             owner_error_msg=messages.MSG_CANNOT_REMOVE_WORKSPACE_OWNER,
         )
-        await self.task_repo.unassign_user_in_workspace(
+        affected_project_ids = await self.task_repo.unassign_user_in_workspace(
             db, workspace_id=workspace_id, user_id=target_user_id
         )
         await self.member_repo.delete(db, id=member.id)
+        await db.commit()
+        await invalidate_projects_task_cache(self.redis, affected_project_ids)

@@ -2,6 +2,7 @@ from typing import Annotated
 
 from fastapi import Path, Query
 
+from app.core import constants
 from app.models.enums import ProjectStatus, TaskPriority, TaskStatus
 
 WorkspaceIdPath = Annotated[int, Path(gt=0, description="Workspace ID")]
@@ -35,4 +36,11 @@ TaskPriorityFilterQuery = Annotated[
 AssigneeIdFilterQuery = Annotated[
     int | None,
     Query(gt=0, description="Filter tasks by assignee user ID"),
+]
+TaskSearchQuery = Annotated[
+    str | None,
+    Query(
+        max_length=constants.TASK_SEARCH_MAX_LENGTH,
+        description="Case-insensitive substring search on task title",
+    ),
 ]

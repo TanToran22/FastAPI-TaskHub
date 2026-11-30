@@ -2,11 +2,16 @@ from typing import Annotated
 
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import constants, messages, security
 from app.core.database import get_db
 from app.core.exceptions import ForbiddenException, UnauthorizedException
+from app.core.redis import (
+    get_redis,
+    is_token_blacklisted,
+)
 from app.models.enums import UserRole
 from app.models.models import User
 from app.repositories.comment_repository import CommentRepository
@@ -63,41 +68,51 @@ def get_comment_repository() -> CommentRepository:
     return _comment_repo_singleton
 
 
-def get_task_service() -> TaskService:
+RedisDep = Annotated[Redis, Depends(get_redis)]
+BearerCredentialsDep = Annotated[
+    HTTPAuthorizationCredentials | None, Depends(bearer_scheme)
+]
+
+
+def get_task_service(redis: RedisDep) -> TaskService:
     return TaskService(
         task_repo=get_task_repository(),
         label_repo=get_label_repository(),
         member_repo=get_workspace_member_repository(),
+        user_repo=get_user_repository(),
+        redis=redis,
     )
 
 
-def get_label_service() -> LabelService:
-    return LabelService(label_repo=get_label_repository())
+def get_label_service(redis: RedisDep) -> LabelService:
+    return LabelService(label_repo=get_label_repository(), redis=redis)
 
 
 def get_comment_service() -> CommentService:
     return CommentService(comment_repo=get_comment_repository())
 
 
-def get_auth_service() -> AuthService:
-    return AuthService(user_repository=get_user_repository())
+def get_auth_service(redis: RedisDep) -> AuthService:
+    return AuthService(user_repository=get_user_repository(), redis=redis)
 
 
 def get_user_service() -> UserService:
     return UserService(user_repository=get_user_repository())
 
 
-def get_workspace_service() -> WorkspaceService:
+def get_workspace_service(redis: RedisDep) -> WorkspaceService:
     return WorkspaceService(
         workspace_repo=get_workspace_repository(),
         member_repo=get_workspace_member_repository(),
         user_repo=get_user_repository(),
         task_repo=get_task_repository(),
+        project_repo=get_project_repository(),
+        redis=redis,
     )
 
 
-def get_project_service() -> ProjectService:
-    return ProjectService(project_repo=get_project_repository())
+def get_project_service(redis: RedisDep) -> ProjectService:
+    return ProjectService(project_repo=get_project_repository(), redis=redis)
 
 
 DbSession = Annotated[AsyncSession, Depends(get_db)]
@@ -110,29 +125,40 @@ WorkspaceServiceDep = Annotated[WorkspaceService, Depends(get_workspace_service)
 ProjectServiceDep = Annotated[ProjectService, Depends(get_project_service)]
 
 
-async def get_current_user(
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
-    db: DbSession,
-    user_repo: Annotated[UserRepository, Depends(get_user_repository)],
-) -> User:
+async def get_access_token(
+    credentials: BearerCredentialsDep,
+) -> str:
     if not credentials or credentials.scheme.lower() != constants.TOKEN_TYPE_BEARER:
         raise UnauthorizedException(messages.MSG_INVALID_TOKEN)
+    return credentials.credentials
 
-    payload = security.decode_token(credentials.credentials)
+
+AccessTokenDep = Annotated[str, Depends(get_access_token)]
+
+
+async def get_current_user(
+    token: AccessTokenDep,
+    db: DbSession,
+    redis: RedisDep,
+    user_repo: Annotated[UserRepository, Depends(get_user_repository)],
+) -> User:
+    payload = security.decode_token(token)
     if payload.get("type") != constants.TOKEN_TYPE_ACCESS:
         raise UnauthorizedException(messages.MSG_INVALID_TOKEN)
 
-    sub = payload.get("sub")
-    try:
-        user_id = int(str(sub))
-    except (TypeError, ValueError) as exc:
-        raise UnauthorizedException(messages.MSG_INVALID_TOKEN) from exc
-    if user_id <= 0:
-        raise UnauthorizedException(messages.MSG_INVALID_TOKEN)
+    user_id = security.parse_token_subject(payload, messages.MSG_INVALID_TOKEN)
+    jti, iat = security.extract_jti_and_iat(payload, messages.MSG_INVALID_TOKEN)
+
+    if await is_token_blacklisted(redis, jti=jti):
+        raise UnauthorizedException(messages.MSG_TOKEN_REVOKED)
 
     user = await user_repo.get_by_id(db, id=user_id)
     if not user:
         raise UnauthorizedException(messages.MSG_INVALID_TOKEN)
+
+    if security.is_token_issued_before(iat, user.password_changed_at):
+        raise UnauthorizedException(messages.MSG_TOKEN_REVOKED)
+
     return user
 
 

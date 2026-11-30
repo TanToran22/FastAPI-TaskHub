@@ -11,6 +11,10 @@ from app.repositories.base import BaseRepository
 from app.schemas.task import TaskCreate, TaskUpdate
 
 
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 class TaskRepository(BaseRepository[Task, TaskCreate, TaskUpdate]):
     def __init__(self) -> None:
         super().__init__(model=Task)
@@ -22,6 +26,7 @@ class TaskRepository(BaseRepository[Task, TaskCreate, TaskUpdate]):
         statuses: list[TaskStatus] | None = None,
         priorities: list[TaskPriority] | None = None,
         assignee_id: int | None = None,
+        search: str | None = None,
     ) -> list[Any]:
         filters: list[Any] = [Task.project_id == project_id]
         if statuses:
@@ -30,6 +35,11 @@ class TaskRepository(BaseRepository[Task, TaskCreate, TaskUpdate]):
             filters.append(Task.priority.in_(priorities))
         if assignee_id is not None:
             filters.append(Task.assignee_id == assignee_id)
+        if search is not None:
+            cleaned = search.strip()
+            if cleaned:
+                pattern = f"%{_escape_like(cleaned)}%"
+                filters.append(Task.title.ilike(pattern, escape="\\"))
         return filters
 
     async def get_by_id_with_labels(
@@ -50,12 +60,14 @@ class TaskRepository(BaseRepository[Task, TaskCreate, TaskUpdate]):
         statuses: list[TaskStatus] | None = None,
         priorities: list[TaskPriority] | None = None,
         assignee_id: int | None = None,
+        search: str | None = None,
     ) -> list[Task]:
         filters = self._build_filters(
             project_id=project_id,
             statuses=statuses,
             priorities=priorities,
             assignee_id=assignee_id,
+            search=search,
         )
         query = (
             select(Task)
@@ -76,12 +88,14 @@ class TaskRepository(BaseRepository[Task, TaskCreate, TaskUpdate]):
         statuses: list[TaskStatus] | None = None,
         priorities: list[TaskPriority] | None = None,
         assignee_id: int | None = None,
+        search: str | None = None,
     ) -> int:
         filters = self._build_filters(
             project_id=project_id,
             statuses=statuses,
             priorities=priorities,
             assignee_id=assignee_id,
+            search=search,
         )
         query = select(func.count(Task.id)).where(*filters)
         result = await db.execute(query)
@@ -93,17 +107,31 @@ class TaskRepository(BaseRepository[Task, TaskCreate, TaskUpdate]):
         *,
         workspace_id: int,
         user_id: int,
-    ) -> None:
+    ) -> list[int]:
         project_ids_subq = select(Project.id).where(
             Project.workspace_id == workspace_id
         )
+        affected_query = (
+            select(Task.project_id)
+            .distinct()
+            .where(
+                Task.project_id.in_(project_ids_subq),
+                Task.assignee_id == user_id,
+            )
+        )
+        affected_result = await db.execute(affected_query)
+        affected_project_ids = list(affected_result.scalars().all())
+        if not affected_project_ids:
+            return []
+
         stmt = (
             update(Task)
             .where(
-                Task.project_id.in_(project_ids_subq),
+                Task.project_id.in_(affected_project_ids),
                 Task.assignee_id == user_id,
             )
             .values(assignee_id=None)
         )
         await db.execute(stmt)
         await db.flush()
+        return affected_project_ids

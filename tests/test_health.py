@@ -9,3 +9,4 @@ async def test_health_check(client: AsyncClient) -> None:
     data = response.json()
     assert data["status"] == "ok"
     assert data["database"] == "connected"
+    assert data["redis"] == "connected"

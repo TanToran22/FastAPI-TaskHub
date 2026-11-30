@@ -113,3 +113,9 @@ class TokenResponse(CoreBaseSchema):
 
 class TokenRefreshRequest(CoreBaseSchema):
     refresh_token: str = Field(..., min_length=constants.USER_MIN_INPUT_LENGTH)
+
+
+class LogoutRequest(CoreBaseSchema):
+    refresh_token: str | None = Field(
+        default=None, min_length=constants.USER_MIN_INPUT_LENGTH
+    )

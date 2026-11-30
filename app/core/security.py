@@ -1,3 +1,4 @@
+import math
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -34,7 +35,7 @@ def create_access_token(
         expire = now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     to_encode: dict[str, Any] = {
         "exp": expire,
-        "iat": now,
+        "iat": now.timestamp(),
         "jti": str(uuid4()),
         "sub": str(subject),
         "type": constants.TOKEN_TYPE_ACCESS,
@@ -57,7 +58,7 @@ def create_refresh_token(
         expire = now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
     to_encode: dict[str, Any] = {
         "exp": expire,
-        "iat": now,
+        "iat": now.timestamp(),
         "jti": str(uuid4()),
         "sub": str(subject),
         "type": constants.TOKEN_TYPE_REFRESH,
@@ -79,3 +80,45 @@ def decode_token(token: str) -> dict[str, Any]:
         return dict(payload)
     except JWTError as exc:
         raise UnauthorizedException(messages.MSG_INVALID_TOKEN) from exc
+
+
+def parse_token_subject(payload: dict[str, Any], error_message: str) -> int:
+    sub = payload.get("sub")
+    try:
+        user_id = int(str(sub))
+    except (TypeError, ValueError) as exc:
+        raise UnauthorizedException(error_message) from exc
+    if user_id <= 0:
+        raise UnauthorizedException(error_message)
+    return user_id
+
+
+def extract_jti_and_iat(
+    payload: dict[str, Any], error_message: str
+) -> tuple[str, float]:
+    jti = payload.get("jti")
+    iat = payload.get("iat")
+    if not isinstance(jti, str) or not jti.strip():
+        raise UnauthorizedException(error_message)
+    if not isinstance(iat, int | float):
+        raise UnauthorizedException(error_message)
+    return jti, float(iat)
+
+
+def get_remaining_ttl_seconds(payload: dict[str, Any]) -> int:
+    exp = payload.get("exp")
+    if not isinstance(exp, int | float):
+        return 0
+    remaining = float(exp) - datetime.now(UTC).timestamp()
+    return max(0, math.ceil(remaining))
+
+
+def is_token_issued_before(iat: float, changed_at: datetime | None) -> bool:
+    if changed_at is None:
+        return False
+    aware = (
+        changed_at.replace(tzinfo=UTC)
+        if changed_at.tzinfo is None
+        else changed_at.astimezone(UTC)
+    )
+    return iat < aware.timestamp()

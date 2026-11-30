@@ -45,3 +45,13 @@ class ProjectRepository(BaseRepository[Project, ProjectCreate, ProjectUpdate]):
             query = query.where(Project.status == status)
         result = await db.execute(query)
         return result.scalar_one()
+
+    async def get_ids_by_workspace(
+        self,
+        db: AsyncSession,
+        *,
+        workspace_id: int,
+    ) -> list[int]:
+        query = select(Project.id).where(Project.workspace_id == workspace_id)
+        result = await db.execute(query)
+        return list(result.scalars().all())

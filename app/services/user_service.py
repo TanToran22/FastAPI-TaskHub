@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,5 +42,8 @@ class UserService:
             security.get_password_hash, payload.new_password
         )
         await self.user_repository.update_password(
-            db, db_obj=current_user, hashed_password=new_hashed
+            db,
+            db_obj=current_user,
+            hashed_password=new_hashed,
+            password_changed_at=datetime.now(UTC),
         )
