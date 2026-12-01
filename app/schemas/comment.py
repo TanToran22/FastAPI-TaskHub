@@ -1,9 +1,9 @@
 from datetime import datetime
 
-from pydantic import Field, field_validator
+from pydantic import Field, ValidationInfo, field_validator
 
-from app.core import constants, messages
-from app.schemas.base import CoreBaseSchema
+from app.core import constants
+from app.schemas.base import CoreBaseSchema, reject_null_value
 
 
 class CommentBase(CoreBaseSchema):
@@ -27,12 +27,8 @@ class CommentUpdate(CoreBaseSchema):
 
     @field_validator("content")
     @classmethod
-    def validate_content_not_null(cls, value: str | None) -> str:
-        if value is None:
-            raise ValueError(
-                messages.MSG_FIELD_CANNOT_BE_NULL.format(field_name="content")
-            )
-        return value
+    def validate_content_not_null(cls, value: str | None, info: ValidationInfo) -> str:
+        return reject_null_value(value, info)
 
 
 class CommentResponse(CommentBase):

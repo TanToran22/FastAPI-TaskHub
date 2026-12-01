@@ -18,7 +18,7 @@ from sqlalchemy import Enum as SQLEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core import constants
-from app.core.database import Base
+from app.core.database import Base, PrimaryKeyBase
 from app.models.enums import (
     ProjectStatus,
     TaskPriority,
@@ -46,10 +46,9 @@ task_labels = Table(
 )
 
 
-class User(Base):
+class User(PrimaryKeyBase):
     __tablename__ = "users"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     email: Mapped[str] = mapped_column(
         String(constants.USER_EMAIL_MAX_LENGTH),
         unique=True,
@@ -117,10 +116,9 @@ class User(Base):
     )
 
 
-class Workspace(Base):
+class Workspace(PrimaryKeyBase):
     __tablename__ = "workspaces"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(
         String(constants.WORKSPACE_NAME_MAX_LENGTH),
         nullable=False,
@@ -153,7 +151,7 @@ class Workspace(Base):
     )
 
 
-class WorkspaceMember(Base):
+class WorkspaceMember(PrimaryKeyBase):
     __tablename__ = "workspace_members"
     __table_args__ = (
         UniqueConstraint("workspace_id", "user_id"),
@@ -161,7 +159,6 @@ class WorkspaceMember(Base):
         Index("ix_workspace_members_workspace_id", "workspace_id"),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     workspace_id: Mapped[int] = mapped_column(
         Integer,
         ForeignKey("workspaces.id", ondelete="CASCADE"),
@@ -183,10 +180,9 @@ class WorkspaceMember(Base):
     user: Mapped["User"] = relationship("User", back_populates="workspace_memberships")
 
 
-class Project(Base):
+class Project(PrimaryKeyBase):
     __tablename__ = "projects"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     workspace_id: Mapped[int] = mapped_column(
         Integer,
         ForeignKey("workspaces.id", ondelete="CASCADE"),
@@ -228,13 +224,12 @@ class Project(Base):
     )
 
 
-class Task(Base):
+class Task(PrimaryKeyBase):
     __tablename__ = "tasks"
     __table_args__ = (
         Index("ix_tasks_project_created_id", "project_id", "created_at", "id"),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     project_id: Mapped[int] = mapped_column(
         Integer,
         ForeignKey("projects.id", ondelete="CASCADE"),
@@ -312,11 +307,10 @@ class Task(Base):
     )
 
 
-class Label(Base):
+class Label(PrimaryKeyBase):
     __tablename__ = "labels"
     __table_args__ = (UniqueConstraint("project_id", "name"),)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     project_id: Mapped[int] = mapped_column(
         Integer,
         ForeignKey("projects.id", ondelete="CASCADE"),
@@ -343,11 +337,10 @@ class Label(Base):
     )
 
 
-class Comment(Base):
+class Comment(PrimaryKeyBase):
     __tablename__ = "comments"
     __table_args__ = (Index("ix_comments_task_created_at", "task_id", "created_at"),)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     task_id: Mapped[int] = mapped_column(
         Integer,
         ForeignKey("tasks.id", ondelete="CASCADE"),

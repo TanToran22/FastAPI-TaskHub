@@ -1,10 +1,10 @@
 from datetime import datetime
 
-from pydantic import Field, field_validator
+from pydantic import Field, ValidationInfo, field_validator
 
-from app.core import constants, messages
+from app.core import constants
 from app.models.enums import ProjectStatus
-from app.schemas.base import CoreBaseSchema
+from app.schemas.base import CoreBaseSchema, reject_null_value
 
 
 class ProjectBase(CoreBaseSchema):
@@ -36,12 +36,8 @@ class ProjectUpdate(CoreBaseSchema):
 
     @field_validator("name")
     @classmethod
-    def validate_name_not_null(cls, value: str | None) -> str:
-        if value is None:
-            raise ValueError(
-                messages.MSG_FIELD_CANNOT_BE_NULL.format(field_name="name")
-            )
-        return value
+    def validate_name_not_null(cls, value: str | None, info: ValidationInfo) -> str:
+        return reject_null_value(value, info)
 
 
 class ProjectResponse(ProjectBase):
