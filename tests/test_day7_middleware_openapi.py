@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import re
@@ -5,12 +6,16 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from httpx import AsyncClient
+from fastapi import BackgroundTasks
+from httpx import ASGITransport, AsyncClient
+from pydantic import ValidationError
 from redis.exceptions import RedisError
 
 from app.core import constants
+from app.core.config import Settings
 from app.core.logger import JsonLogFormatter
 from app.core.openapi import OPENAPI_TAGS
+from app.main import create_application
 from tests.conftest import InMemoryAsyncRedis
 
 _PROCESS_TIME_RE = re.compile(r"^\d+\.\d{2}ms$")
@@ -110,13 +115,94 @@ async def test_structured_json_request_logging_and_no_secret_leak(
 
 
 @pytest.mark.asyncio
-async def test_health_endpoint_returns_503_when_redis_disconnected(
+async def test_middleware_handles_unhandled_500_with_headers_and_single_error_log() -> (
+    None
+):
+    isolated_app = create_application()
+
+    @isolated_app.get("/_test/boom")
+    async def boom() -> None:
+        raise RuntimeError("sensitive internal crash details")
+
+    captured_lines: list[str] = []
+
+    class _ListHandler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            captured_lines.append(self.format(record))
+
+    handler = _ListHandler()
+    handler.setFormatter(JsonLogFormatter())
+    request_logger = logging.getLogger("taskhub.request")
+    request_logger.addHandler(handler)
+    try:
+        transport = ASGITransport(app=isolated_app, raise_app_exceptions=True)
+        async with AsyncClient(transport=transport, base_url="http://test") as ac:
+            custom_id = "trace-500-crash"
+            res = await ac.get(
+                "/_test/boom",
+                headers={constants.REQUEST_ID_HEADER: custom_id},
+            )
+    finally:
+        request_logger.removeHandler(handler)
+
+    assert res.status_code == 500
+    assert res.json() == {"detail": "Internal server error."}
+    assert "sensitive internal crash details" not in res.text
+    assert res.headers.get(constants.REQUEST_ID_HEADER) == custom_id
+    assert _PROCESS_TIME_RE.match(res.headers.get(constants.PROCESS_TIME_HEADER, ""))
+
+    assert len(captured_lines) == 1
+    payload = json.loads(captured_lines[0])
+    assert payload["level"] == "ERROR"
+    assert payload["request_id"] == custom_id
+    assert payload["status_code"] == 500
+    assert payload["path"] == "/_test/boom"
+    assert "RuntimeError: sensitive internal crash details" in payload["exception"]
+
+
+@pytest.mark.asyncio
+async def test_middleware_process_time_excludes_background_task_duration() -> None:
+    isolated_app = create_application()
+
+    async def slow_background_job() -> None:
+        await asyncio.sleep(0.15)
+
+    @isolated_app.get("/_test/bg")
+    async def trigger_bg(background_tasks: BackgroundTasks) -> dict[str, str]:
+        background_tasks.add_task(slow_background_job)
+        return {"status": "queued"}
+
+    captured_lines: list[str] = []
+
+    class _ListHandler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            captured_lines.append(self.format(record))
+
+    handler = _ListHandler()
+    handler.setFormatter(JsonLogFormatter())
+    request_logger = logging.getLogger("taskhub.request")
+    request_logger.addHandler(handler)
+    try:
+        transport = ASGITransport(app=isolated_app)
+        async with AsyncClient(transport=transport, base_url="http://test") as ac:
+            res = await ac.get("/_test/bg")
+    finally:
+        request_logger.removeHandler(handler)
+
+    assert res.status_code == 200
+    assert len(captured_lines) == 1
+    payload = json.loads(captured_lines[0])
+    assert payload["process_time_ms"] < 100
+
+
+@pytest.mark.asyncio
+async def test_health_endpoint_returns_503_without_leaking_exception_details(
     client: AsyncClient,
     fake_redis: InMemoryAsyncRedis,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def failing_ping() -> Any:
-        raise RedisError("redis unreachable")
+        raise RedisError("redis://secret:pass@internal-host:6379 refused")
 
     monkeypatch.setattr(fake_redis, "ping", failing_ping)
 
@@ -125,11 +211,13 @@ async def test_health_endpoint_returns_503_when_redis_disconnected(
     data = res.json()
     assert data["status"] == "degraded"
     assert data["database"] == "connected"
-    assert data["redis"].startswith("disconnected:")
+    assert data["redis"] == "disconnected"
+    assert "internal-host" not in res.text
+    assert "secret:pass" not in res.text
 
 
 @pytest.mark.asyncio
-async def test_openapi_schema_metadata_tags_and_error_responses(
+async def test_openapi_schema_metadata_tags_and_per_route_error_responses(
     client: AsyncClient,
 ) -> None:
     res = await client.get("/api/v1/openapi.json")
@@ -150,21 +238,44 @@ async def test_openapi_schema_metadata_tags_and_error_responses(
     assert "ErrorResponse" in components["schemas"]
     assert "HTTPBearer" in components["securitySchemes"]
 
-    # Documented error responses reference ErrorResponse schema
-    users_me_401 = schema["paths"]["/api/v1/users/me"]["get"]["responses"]["401"]
+    # Public routes must NOT advertise bogus 401/403/404/409 responses
+    health_responses = schema["paths"]["/api/v1/health"]["get"]["responses"]
+    assert set(health_responses.keys()) == {"200", "503"}
     assert (
-        users_me_401["content"]["application/json"]["schema"]["$ref"]
-        == "#/components/schemas/ErrorResponse"
+        health_responses["503"]["content"]["application/json"]["schema"]["$ref"]
+        == "#/components/schemas/HealthResponse"
     )
+
+    register_responses = schema["paths"]["/api/v1/auth/register"]["post"]["responses"]
+    assert "409" in register_responses
+    assert not ({"401", "403", "404"} & set(register_responses.keys()))
+
+    # Protected routes advertise real auth + domain errors using ErrorResponse
+    users_me_responses = schema["paths"]["/api/v1/users/me"]["get"]["responses"]
+    for code in ("401", "403", "503"):
+        assert (
+            users_me_responses[code]["content"]["application/json"]["schema"]["$ref"]
+            == "#/components/schemas/ErrorResponse"
+        )
+    assert "404" not in users_me_responses
+
     task_404 = schema["paths"]["/api/v1/tasks/{task_id}"]["get"]["responses"]["404"]
     assert (
         task_404["content"]["application/json"]["schema"]["$ref"]
         == "#/components/schemas/ErrorResponse"
     )
 
-    # /health 503 uses HealthResponse schema
-    health_503 = schema["paths"]["/api/v1/health"]["get"]["responses"]["503"]
-    assert (
-        health_503["content"]["application/json"]["schema"]["$ref"]
-        == "#/components/schemas/HealthResponse"
+
+def test_settings_rejects_placeholder_secret_key_and_defaults_db_echo_false() -> None:
+    with pytest.raises(ValidationError):
+        Settings(
+            _env_file=None,
+            SECRET_KEY="replace_with_a_strong_random_key_at_least_32_characters_long",
+        )
+
+    valid_settings = Settings(
+        _env_file=None,
+        ENVIRONMENT="development",
+        SECRET_KEY="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
     )
+    assert valid_settings.DB_ECHO is False

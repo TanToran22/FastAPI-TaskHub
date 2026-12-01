@@ -111,6 +111,7 @@ async def update_project(
     responses={
         403: {"description": "Requires OWNER or EDITOR role"},
         404: {"description": "Project not found"},
+        409: {"description": "Project is already archived"},
     },
 )
 async def archive_project(
@@ -130,6 +131,7 @@ async def archive_project(
     responses={
         403: {"description": "Requires OWNER or EDITOR role"},
         404: {"description": "Project not found"},
+        409: {"description": "Project is not archived"},
     },
 )
 async def unarchive_project(

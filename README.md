@@ -10,19 +10,20 @@ Backend FastAPI theo kiến trúc phân tầng Layered Architecture (`endpoints`
 - [x] **Day 4:** Workspace & Project Management (Workspace RBAC: `OWNER`, `EDITOR`, `VIEWER`)
 - [x] **Day 5:** Task Management (Project Tasks, Filtering, Labels, Task-Label Association, Comments & Archive/Unarchive Guard)
 - [x] **Day 6:** Advanced Search (`?q=`), Async Redis Caching (Project Versioning `INCR` & Post-Commit Invalidation), Background Email Tasks & Token Revocation (`/auth/logout`, Atomic Refresh Rotation, DB `password_changed_at`)
-- [x] **Day 7:** Structured JSON Logging Middleware (`X-Request-ID`, `X-Process-Time`), Standardized OpenAPI/Swagger Docs (`ErrorResponse`), Multi-stage `Dockerfile` (non-root) & `docker-compose.yml` (`app` + `db` + `redis`)
+- [x] **Day 7:** Structured JSON Logging Middleware (`X-Request-ID`, `X-Process-Time`), Per-Route Standardized OpenAPI/Swagger Docs (`ErrorResponse`), Multi-stage `Dockerfile` (non-root, pinned dependencies) & Hardened `docker-compose.yml` (`app` + `db` + `redis`)
 
 ## Hướng dẫn khởi chạy & Kiểm thử
 
 ### Cách 1: Chạy bằng Docker Compose (Khuyến nghị)
 
-1. Tạo file `.env` từ `.env.example` và điền `SECRET_KEY` (>= 32 ký tự):
+1. Tạo file `.env` từ `.env.example` và **điền đầy đủ 3 secret bắt buộc** (`SECRET_KEY`, `POSTGRES_PASSWORD`, `REDIS_PASSWORD`):
    ```bash
    cp .env.example .env
    openssl rand -hex 32
    ```
+   *(Lưu ý: `docker-compose.yml` sẽ fail-fast nếu thiếu `POSTGRES_PASSWORD` hoặc `REDIS_PASSWORD`, và app sẽ fail-fast nếu `SECRET_KEY` để trống hoặc giữ placeholder.)*
 
-2. Build và khởi chạy toàn bộ stack (`app` + PostgreSQL 16 + Redis 7):
+2. Build và khởi chạy toàn bộ stack (`app` + PostgreSQL 16 + Redis 7 có mật khẩu, chạy qua mạng nội bộ không mở port DB/Redis ra ngoài):
    ```bash
    docker compose up --build -d
    ```
@@ -31,6 +32,8 @@ Backend FastAPI theo kiến trúc phân tầng Layered Architecture (`endpoints`
    - OpenAPI JSON: `http://localhost:8000/api/v1/openapi.json`
    - Health check: `http://localhost:8000/api/v1/health`
 
+   *(Nếu cần debug DB/Redis từ máy local, có thể dùng `docker-compose.override.yml` bind riêng `127.0.0.1:5432:5432` và `127.0.0.1:6379:6379`.)*
+
 3. Dừng container:
    ```bash
    docker compose down
@@ -38,7 +41,7 @@ Backend FastAPI theo kiến trúc phân tầng Layered Architecture (`endpoints`
 
 ### Cách 2: Chạy Local & Kiểm thử tự động
 
-1. Cài đặt thư viện:
+1. Cài đặt thư viện (lockfile `requirements.txt` được biên dịch từ `requirements.in` bằng `uv pip compile --universal --python-version 3.11`):
    ```bash
    pip install -r requirements-dev.txt
    ```
@@ -57,5 +60,5 @@ Backend FastAPI theo kiến trúc phân tầng Layered Architecture (`endpoints`
 
 4. Khởi động server local:
    ```bash
-   uvicorn app.main:app --reload
+   uvicorn app.main:app --reload --no-access-log
    ```

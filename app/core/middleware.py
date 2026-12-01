@@ -3,9 +3,11 @@ import re
 import time
 from uuid import uuid4
 
+from fastapi import status
+from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.core import constants
+from app.core import constants, messages
 from app.core.logger import reset_request_id, set_request_id
 
 logger = logging.getLogger("taskhub.request")
@@ -54,15 +56,18 @@ class RequestLoggingMiddleware:
         request_id = _extract_or_generate_request_id(scope)
         token = set_request_id(request_id)
         start_time = time.perf_counter()
-        status_code = 500
+        status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
+        response_started = False
+        response_elapsed_ms: float | None = None
         method = str(scope.get("method", ""))
         path = str(scope.get("path", ""))
         client = scope.get("client")
         client_ip = str(client[0]) if client else "unknown"
 
         async def send_wrapper(message: Message) -> None:
-            nonlocal status_code
+            nonlocal status_code, response_started, response_elapsed_ms
             if message["type"] == "http.response.start":
+                response_started = True
                 status_code = int(message["status"])
                 elapsed_ms = (time.perf_counter() - start_time) * 1000
                 headers = list(message.get("headers", []))
@@ -77,6 +82,12 @@ class RequestLoggingMiddleware:
                     f"{elapsed_ms:.2f}ms".encode("latin-1"),
                 )
                 message = {**message, "headers": headers}
+            elif message["type"] == "http.response.body" and not message.get(
+                "more_body", False
+            ):
+                response_elapsed_ms = round(
+                    (time.perf_counter() - start_time) * 1000, 2
+                )
             await send(message)
 
         try:
@@ -90,14 +101,25 @@ class RequestLoggingMiddleware:
                     "request_id": request_id,
                     "method": method,
                     "path": path,
-                    "status_code": 500,
+                    "status_code": status.HTTP_500_INTERNAL_SERVER_ERROR,
                     "process_time_ms": elapsed_ms,
                     "client_ip": client_ip,
                 },
             )
+            if not response_started:
+                error_response = JSONResponse(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    content={"detail": messages.MSG_INTERNAL_SERVER_ERROR},
+                )
+                await error_response(scope, receive, send_wrapper)
+                return
             raise
         else:
-            elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
+            elapsed_ms = (
+                response_elapsed_ms
+                if response_elapsed_ms is not None
+                else round((time.perf_counter() - start_time) * 1000, 2)
+            )
             log_level = logging.WARNING if status_code >= 400 else logging.INFO
             logger.log(
                 log_level,

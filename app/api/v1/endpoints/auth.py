@@ -79,6 +79,7 @@ async def refresh_token(
     summary="Revoke current access token (and optional refresh token)",
     responses={
         401: {"description": "Not authenticated or invalid refresh token"},
+        403: {"description": "Inactive user account"},
         503: {"description": "Authentication service temporarily unavailable"},
     },
 )

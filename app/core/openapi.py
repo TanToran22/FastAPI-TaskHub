@@ -61,16 +61,16 @@ OPENAPI_TAGS: list[dict[str, str]] = [
     },
 ]
 
-COMMON_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
-    400: {"model": ErrorResponse, "description": "Bad Request"},
-    401: {"model": ErrorResponse, "description": "Unauthorized"},
-    403: {"model": ErrorResponse, "description": "Forbidden"},
-    404: {"model": ErrorResponse, "description": "Not Found"},
-    409: {"model": ErrorResponse, "description": "Conflict"},
-    503: {"model": ErrorResponse, "description": "Service Unavailable"},
+AUTH_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    401: {"model": ErrorResponse, "description": "Not authenticated or token revoked"},
+    403: {"model": ErrorResponse, "description": "Inactive user account"},
+    503: {
+        "model": ErrorResponse,
+        "description": "Authentication service temporarily unavailable",
+    },
 }
 
-_ERROR_STATUS_CODES = frozenset({"400", "401", "403", "404", "409", "503"})
+_ERROR_STATUS_CODES = frozenset({"400", "401", "403", "404", "409", "500", "503"})
 
 
 def configure_openapi(application: FastAPI) -> None:

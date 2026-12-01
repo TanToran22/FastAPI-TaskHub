@@ -12,7 +12,6 @@ from app.core.logger import configure_logging
 from app.core.middleware import RequestLoggingMiddleware
 from app.core.openapi import (
     API_DESCRIPTION,
-    COMMON_ERROR_RESPONSES,
     OPENAPI_TAGS,
     configure_openapi,
 )
@@ -65,11 +64,7 @@ def create_application() -> FastAPI:
             headers=headers,
         )
 
-    application.include_router(
-        api_router,
-        prefix=settings.API_V1_STR,
-        responses=COMMON_ERROR_RESPONSES,
-    )
+    application.include_router(api_router, prefix=settings.API_V1_STR)
     configure_openapi(application)
     return application
 

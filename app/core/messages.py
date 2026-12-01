@@ -12,6 +12,7 @@ MSG_FOREIGN_KEY_VIOLATION = (
     "Foreign key constraint violation: referenced resource does not exist."
 )
 MSG_INTEGRITY_ERROR = "Database integrity constraint violation."
+MSG_INTERNAL_SERVER_ERROR = "Internal server error."
 
 # Auth & RBAC messages
 MSG_EMAIL_ALREADY_EXISTS = "A user with this email already exists."

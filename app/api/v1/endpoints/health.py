@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Response, status
 from pydantic import BaseModel
 from sqlalchemy import text
@@ -6,6 +8,7 @@ from app.core.config import settings
 from app.core.dependencies import DbSession, RedisDep
 
 router = APIRouter()
+logger = logging.getLogger("taskhub.health")
 
 
 class HealthResponse(BaseModel):
@@ -35,14 +38,16 @@ async def health_check(
     db_status = "connected"
     try:
         await db.execute(text("SELECT 1"))
-    except Exception as exc:
-        db_status = f"disconnected: {exc}"
+    except Exception:
+        logger.exception("Database health check failed")
+        db_status = "disconnected"
 
     redis_status = "connected"
     try:
         await redis.ping()
-    except Exception as exc:
-        redis_status = f"disconnected: {exc}"
+    except Exception:
+        logger.exception("Redis health check failed")
+        redis_status = "disconnected"
 
     is_healthy = db_status == "connected" and redis_status == "connected"
     if not is_healthy:

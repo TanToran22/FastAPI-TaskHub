@@ -17,6 +17,13 @@ _STRUCTURED_EXTRA_FIELDS = (
     "client_ip",
 )
 
+_MANAGED_LOGGERS = (
+    "taskhub",
+    "uvicorn",
+    "uvicorn.error",
+    "sqlalchemy.engine",
+)
+
 
 def get_request_id() -> str | None:
     return _request_id_ctx.get()
@@ -54,14 +61,15 @@ class JsonLogFormatter(logging.Formatter):
 
 def configure_logging(log_level: str = constants.DEFAULT_LOG_LEVEL) -> logging.Logger:
     level = getattr(logging, log_level.upper(), logging.INFO)
-    app_logger = logging.getLogger("taskhub")
-    app_logger.setLevel(level)
-    app_logger.propagate = False
-
     handler = logging.StreamHandler(sys.stdout)
     handler.setLevel(level)
     handler.setFormatter(JsonLogFormatter())
 
-    app_logger.handlers.clear()
-    app_logger.addHandler(handler)
-    return app_logger
+    for logger_name in _MANAGED_LOGGERS:
+        managed = logging.getLogger(logger_name)
+        managed.setLevel(level)
+        managed.propagate = False
+        managed.handlers.clear()
+        managed.addHandler(handler)
+
+    return logging.getLogger("taskhub")
