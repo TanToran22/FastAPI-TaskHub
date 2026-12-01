@@ -20,7 +20,8 @@ _PROCESS_TIME_HEADER_BYTES = constants.PROCESS_TIME_HEADER.lower().encode("latin
 
 
 def _extract_or_generate_request_id(scope: Scope) -> str:
-    for header_name, header_value in scope.get("headers", []):
+    raw_headers: list[tuple[bytes, bytes]] = list(scope.get("headers", []))
+    for header_name, header_value in raw_headers:
         if header_name.lower() == _REQUEST_ID_HEADER_BYTES:
             try:
                 candidate = header_value.decode("latin-1").strip()

@@ -4,19 +4,19 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import Base
+from app.core.database import PrimaryKeyBase
 from app.core.pagination import Pagination
 
-ModelType = TypeVar("ModelType", bound=Base)
+ModelType = TypeVar("ModelType", bound=PrimaryKeyBase)
 CreateSchemaType = TypeVar("CreateSchemaType", bound=BaseModel)
 UpdateSchemaType = TypeVar("UpdateSchemaType", bound=BaseModel)
 
 
 class BaseRepository(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
-    def __init__(self, model: type[ModelType]):
+    def __init__(self, model: type[ModelType]) -> None:
         self.model = model
 
-    async def get_by_id(self, db: AsyncSession, id: Any) -> ModelType | None:
+    async def get_by_id(self, db: AsyncSession, id: int) -> ModelType | None:
         query = select(self.model).where(self.model.id == id)
         result = await db.execute(query)
         return result.scalars().first()
@@ -28,9 +28,10 @@ class BaseRepository(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
         pagination: Pagination | None = None,
     ) -> list[ModelType]:
         pag = pagination or Pagination()
-        order_cols = [self.model.id.desc()]
-        if hasattr(self.model, "created_at"):
-            order_cols.insert(0, self.model.created_at.desc())
+        order_cols: list[Any] = [self.model.id.desc()]
+        created_at_col: Any = getattr(self.model, "created_at", None)
+        if created_at_col is not None:
+            order_cols.insert(0, created_at_col.desc())
 
         query = (
             select(self.model).order_by(*order_cols).offset(pag.skip).limit(pag.limit)
@@ -78,7 +79,7 @@ class BaseRepository(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
         await db.refresh(db_obj)
         return db_obj
 
-    async def delete(self, db: AsyncSession, *, id: Any) -> ModelType | None:
+    async def delete(self, db: AsyncSession, *, id: int) -> ModelType | None:
         obj = await self.get_by_id(db, id=id)
         if obj:
             await db.delete(obj)

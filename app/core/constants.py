@@ -1,3 +1,5 @@
+from typing import Literal
+
 # Pagination bounds
 DEFAULT_PAGINATION_SKIP = 0
 DEFAULT_PAGINATION_LIMIT = 20
@@ -52,7 +54,8 @@ REDIS_TASK_VERSION_PREFIX = "taskhub:tasks:version"
 REDIS_TOKEN_BLACKLIST_PREFIX = "taskhub:auth:blacklist"
 
 # Observability & HTTP header constants
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 REQUEST_ID_HEADER = "X-Request-ID"
 PROCESS_TIME_HEADER = "X-Process-Time"
 REQUEST_ID_MAX_LENGTH = 64
-DEFAULT_LOG_LEVEL = "INFO"
+DEFAULT_LOG_LEVEL: LogLevel = "INFO"

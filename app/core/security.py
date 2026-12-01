@@ -17,33 +17,45 @@ DUMMY_PASSWORD_HASH: str = pwd_context.hash("dummy_password_for_timing_mitigatio
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    return pwd_context.verify(plain_password, hashed_password)
+    return bool(pwd_context.verify(plain_password, hashed_password))
 
 
 def get_password_hash(password: str) -> str:
-    return pwd_context.hash(password)
+    return str(pwd_context.hash(password))
+
+
+def _create_token(
+    *,
+    subject: str | int,
+    token_type: str,
+    expires_delta: timedelta,
+) -> str:
+    now = datetime.now(UTC)
+    to_encode: dict[str, Any] = {
+        "exp": now + expires_delta,
+        "iat": now.timestamp(),
+        "jti": str(uuid4()),
+        "sub": str(subject),
+        "type": token_type,
+    }
+    return str(
+        jwt.encode(
+            to_encode,
+            settings.SECRET_KEY,
+            algorithm=settings.JWT_ALGORITHM,
+        )
+    )
 
 
 def create_access_token(
     subject: str | int,
     expires_delta: timedelta | None = None,
 ) -> str:
-    now = datetime.now(UTC)
-    if expires_delta:
-        expire = now + expires_delta
-    else:
-        expire = now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    to_encode: dict[str, Any] = {
-        "exp": expire,
-        "iat": now.timestamp(),
-        "jti": str(uuid4()),
-        "sub": str(subject),
-        "type": constants.TOKEN_TYPE_ACCESS,
-    }
-    return jwt.encode(
-        to_encode,
-        settings.SECRET_KEY,
-        algorithm=settings.JWT_ALGORITHM,
+    delta = expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    return _create_token(
+        subject=subject,
+        token_type=constants.TOKEN_TYPE_ACCESS,
+        expires_delta=delta,
     )
 
 
@@ -51,22 +63,11 @@ def create_refresh_token(
     subject: str | int,
     expires_delta: timedelta | None = None,
 ) -> str:
-    now = datetime.now(UTC)
-    if expires_delta:
-        expire = now + expires_delta
-    else:
-        expire = now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
-    to_encode: dict[str, Any] = {
-        "exp": expire,
-        "iat": now.timestamp(),
-        "jti": str(uuid4()),
-        "sub": str(subject),
-        "type": constants.TOKEN_TYPE_REFRESH,
-    }
-    return jwt.encode(
-        to_encode,
-        settings.SECRET_KEY,
-        algorithm=settings.JWT_ALGORITHM,
+    delta = expires_delta or timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+    return _create_token(
+        subject=subject,
+        token_type=constants.TOKEN_TYPE_REFRESH,
+        expires_delta=delta,
     )
 
 

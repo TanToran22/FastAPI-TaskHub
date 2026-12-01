@@ -1,7 +1,7 @@
 from pydantic import Field, ValidationInfo, field_validator
 
-from app.core import constants, messages
-from app.schemas.base import CoreBaseSchema
+from app.core import constants
+from app.schemas.base import CoreBaseSchema, reject_null_value
 
 
 class LabelBase(CoreBaseSchema):
@@ -36,11 +36,7 @@ class LabelUpdate(CoreBaseSchema):
     @field_validator("name", "color")
     @classmethod
     def validate_fields_not_null(cls, value: str | None, info: ValidationInfo) -> str:
-        if value is None:
-            raise ValueError(
-                messages.MSG_FIELD_CANNOT_BE_NULL.format(field_name=info.field_name)
-            )
-        return value
+        return reject_null_value(value, info)
 
 
 class LabelResponse(LabelBase):

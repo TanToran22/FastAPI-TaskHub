@@ -1,10 +1,10 @@
 from datetime import datetime
 
-from pydantic import EmailStr, Field, field_validator
+from pydantic import EmailStr, Field, ValidationInfo, field_validator
 
 from app.core import constants, messages
 from app.models.enums import UserRole
-from app.schemas.base import CoreBaseSchema, NoStripBaseSchema
+from app.schemas.base import CoreBaseSchema, NoStripBaseSchema, reject_null_value
 
 
 def _validate_password_byte_length(password: str) -> str:
@@ -72,12 +72,10 @@ class UserUpdate(CoreBaseSchema):
 
     @field_validator("full_name")
     @classmethod
-    def validate_full_name_not_null(cls, value: str | None) -> str | None:
-        if value is None:
-            raise ValueError(
-                messages.MSG_FIELD_CANNOT_BE_NULL.format(field_name="full_name")
-            )
-        return value
+    def validate_full_name_not_null(
+        cls, value: str | None, info: ValidationInfo
+    ) -> str:
+        return reject_null_value(value, info)
 
 
 class PasswordChange(NoStripBaseSchema):

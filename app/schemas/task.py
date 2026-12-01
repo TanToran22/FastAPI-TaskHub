@@ -4,7 +4,7 @@ from pydantic import Field, PositiveInt, ValidationInfo, field_validator
 
 from app.core import constants, messages
 from app.models.enums import TaskPriority, TaskStatus
-from app.schemas.base import CoreBaseSchema
+from app.schemas.base import CoreBaseSchema, reject_null_value
 from app.schemas.label import LabelResponse
 
 
@@ -61,11 +61,7 @@ class TaskUpdate(CoreBaseSchema):
         value: str | TaskStatus | TaskPriority | None,
         info: ValidationInfo,
     ) -> str | TaskStatus | TaskPriority:
-        if value is None:
-            raise ValueError(
-                messages.MSG_FIELD_CANNOT_BE_NULL.format(field_name=info.field_name)
-            )
-        return value
+        return reject_null_value(value, info)
 
     @field_validator("due_date")
     @classmethod
