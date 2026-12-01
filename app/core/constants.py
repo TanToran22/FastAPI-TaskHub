@@ -50,3 +50,9 @@ DEFAULT_CACHE_VERSION = 0
 REDIS_TASK_LIST_CACHE_PREFIX = "taskhub:tasks:project"
 REDIS_TASK_VERSION_PREFIX = "taskhub:tasks:version"
 REDIS_TOKEN_BLACKLIST_PREFIX = "taskhub:auth:blacklist"
+
+# Observability & HTTP header constants
+REQUEST_ID_HEADER = "X-Request-ID"
+PROCESS_TIME_HEADER = "X-Process-Time"
+REQUEST_ID_MAX_LENGTH = 64
+DEFAULT_LOG_LEVEL = "INFO"

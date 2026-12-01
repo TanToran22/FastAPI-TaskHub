@@ -20,7 +20,7 @@ NAMING_CONVENTION: dict[str, str] = {
 
 engine = create_async_engine(
     settings.DATABASE_URL,
-    echo=(settings.ENVIRONMENT == "development"),
+    echo=settings.DB_ECHO,
     future=True,
     pool_pre_ping=True,
 )
